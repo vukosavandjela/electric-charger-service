@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 @Service
@@ -145,20 +146,28 @@ public class ElectricChargerServiceImpl implements ElectricChargerService {
     }
 
 
-    @Scheduled(fixedRate = 300000) // 300.000 ms = 5 minuta
+    @Scheduled(fixedRate = 300000) // 5 minuta
     public void simulateCharging() {
         if (chargers.isEmpty()) return;
 
         int index = random.nextInt(chargers.size());
         ElectricCharger charger = chargers.get(index);
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
 
-        Instant now = Instant.now();
+        // === 10% šanse da pređe u ERROR, ako već nije u ERROR stanju ===
+        if (charger.getStatus() != ChargingStatus.ERROR && random.nextDouble() < 0.1) {
+            charger.setStatus(ChargingStatus.ERROR);
+            charger.setEndChargingTime(null);
+            charger.setStartChargingTime(null);
+            System.out.println("Punjač " + charger.getDeviceId() + " je prešao u ERROR stanje: " + charger);
+            chargingDataSender.sendChargingData(charger);
+            return; // završi ovu simulaciju, sledeći put će se obraditi prelazak iz ERROR u IDLE
+        }
 
         switch (charger.getStatus()) {
             case IDLE -> {
                 charger.setStatus(ChargingStatus.CHARGING);
                 charger.setStartChargingTime(now);
-
                 System.out.println("Punjač " + charger.getDeviceId() + " je prešao iz IDLE u CHARGING: " + charger);
                 chargingDataSender.sendChargingData(charger);
             }
@@ -169,16 +178,20 @@ public class ElectricChargerServiceImpl implements ElectricChargerService {
                 chargingDataSender.sendChargingData(charger);
             }
             case COMPLETED -> {
-                // prelazak u IDLE
                 charger.setStatus(ChargingStatus.IDLE);
                 charger.setStartChargingTime(null);
                 charger.setEndChargingTime(null);
-
                 System.out.println("Punjač " + charger.getDeviceId() + " je prešao iz COMPLETED u IDLE: " + charger);
+                chargingDataSender.sendChargingData(charger);
+            }
+            case ERROR -> {
+                charger.setStatus(ChargingStatus.IDLE);
+                System.out.println("Punjač " + charger.getDeviceId() + " se oporavio iz ERROR u IDLE: " + charger);
                 chargingDataSender.sendChargingData(charger);
             }
         }
     }
+
 
 
 }
